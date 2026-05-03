@@ -1,0 +1,266 @@
+@startuml EventManagementSystem
+
+' ============================================================
+' Skin / theme settings
+' ============================================================
+skinparam classAttributeIconSize 0
+skinparam classFontStyle Bold
+skinparam ArrowColor #333333
+skinparam ClassBorderColor #555555
+skinparam NoteBackgroundColor #FFFACD
+skinparam NoteBorderColor #AAAAAA
+
+' ============================================================
+' PACKAGE: entity
+' ============================================================
+package "entity" #EAF4FB {
+
+    abstract class User {
+        - Long id
+        - String fullName
+        - String email
+        - String passwordHash
+        - String phone
+        + {abstract} String getRole()
+    }
+
+    class Attendee {
+        - double walletBalance
+        - List<Ticket> bookedTickets
+        + String getRole()
+    }
+
+    class Organizer {
+        - String organizationName
+        - String bankAccountNumber
+        - List<Event> managedEvents
+        + String getRole()
+        + void addEvent(Event)
+        + void removeEvent(Event)
+    }
+
+    class Event {
+        - Long id
+        - String title
+        - String venue
+        - LocalDateTime startDateTime
+        - LocalDateTime endDateTime
+        - int totalCapacity
+        - int bookedCount
+        - double ticketPrice
+        + int availableSeats()
+        + boolean hasAvailableCapacity()
+        + void addTicket(Ticket)
+        + void removeTicket(Ticket)
+    }
+
+    class Ticket {
+        - Long id
+        - String ticketReference
+        - TicketStatus status
+        - double amountPaid
+        - LocalDateTime purchasedAt
+        - String paymentTransactionId
+    }
+
+    class EventCatalog {
+        - Long id
+        - String name
+        - String description
+        - List<Event> events
+        + void addEvent(Event)
+        + void removeEvent(Event)
+        - void detachEventsBeforeDelete()
+    }
+
+    enum "Ticket.TicketStatus" as TicketStatus {
+        CONFIRMED
+        CANCELLED
+        USED
+    }
+}
+
+' ============================================================
+' PACKAGE: gateway
+' ============================================================
+package "gateway" #FFF3E0 {
+
+    interface PaymentGateway {
+        + PaymentResult charge(String, double, String)
+        + boolean refund(String)
+    }
+
+    class MockPaymentGateway {
+        + PaymentResult charge(String, double, String)
+        + boolean refund(String)
+    }
+
+    class "PaymentGateway.PaymentResult" as PaymentResult <<record>> {
+        + boolean success
+        + String transactionId
+        + String errorMessage
+        + {static} PaymentResult success(String)
+        + {static} PaymentResult failure(String)
+    }
+}
+
+' ============================================================
+' PACKAGE: repository
+' ============================================================
+package "repository" #F0FFF0 {
+    interface UserRepository
+    interface AttendeeRepository
+    interface OrganizerRepository
+    interface EventRepository {
+        + boolean hasAvailableCapacity(Long)
+        + List<Event> findAvailableEvents()
+    }
+    interface EventCatalogRepository
+    interface TicketRepository {
+        + long countConfirmedTicketsByEventId(Long)
+        + boolean existsByAttendeeIdAndEventId(Long, Long)
+    }
+}
+
+' ============================================================
+' PACKAGE: service
+' ============================================================
+package "service" #FFF0F5 {
+
+    class BookingService {
+        + BookingConfirmation purchaseTicket(BookingRequest)
+        + TicketResponse cancelTicket(String)
+        + List<TicketResponse> getTicketsByAttendee(Long)
+        + List<TicketResponse> getTicketsByEvent(Long)
+    }
+
+    class EventService {
+        + EventResponse createEvent(EventRequest)
+        + EventResponse updateEvent(Long, EventRequest)
+        + void deleteEvent(Long)
+        + List<EventResponse> getAvailableEvents()
+    }
+
+    class EventCatalogService {
+        + EventCatalogResponse createCatalog(EventCatalogRequest)
+        + void deleteCatalog(Long)
+    }
+
+    class AttendeeService {
+        + AttendeeResponse registerAttendee(AttendeeRequest)
+    }
+
+    class OrganizerService {
+        + OrganizerResponse registerOrganizer(OrganizerRequest)
+    }
+}
+
+' ============================================================
+' PACKAGE: controller
+' ============================================================
+package "controller" #F5F0FF {
+
+    class BookingController {
+        + ResponseEntity<BookingConfirmation> purchaseTicket(BookingRequest)
+        + ResponseEntity<TicketResponse> cancelTicket(String)
+        + ResponseEntity<List<TicketResponse>> getTicketsByAttendee(Long)
+        + ResponseEntity<List<TicketResponse>> getTicketsByEvent(Long)
+    }
+
+    class EventController
+    class EventCatalogController
+    class AttendeeController
+    class OrganizerController
+}
+
+' ============================================================
+' OOP RELATIONSHIPS
+' ============================================================
+
+' --- INHERITANCE (IS-A) ---
+User <|-- Attendee       : <<extends>>
+User <|-- Organizer      : <<extends>>
+
+' --- COMPOSITION (PART-OF, strong ownership) ---
+' Arrow: filled diamond on WHOLE side
+Event "1" *--> "0..*" Ticket : <<composition>>\ntickets destroyed\nwith Event
+
+' --- AGGREGATION (HAS-A, weak ownership) ---
+' Arrow: open diamond on WHOLE side
+EventCatalog "0..1" o--> "0..*" Event : <<aggregation>>\nevents survive\ncatalog deletion
+
+' --- ASSOCIATION ---
+Organizer "1" --> "0..*" Event  : manages
+Attendee  "1" --> "0..*" Ticket : buys
+
+' --- DEPENDENCY / INTERFACE ---
+MockPaymentGateway ..|> PaymentGateway : <<implements>>
+PaymentGateway --> PaymentResult : returns
+
+' --- ENUM ---
+Ticket --> TicketStatus : status
+
+' ============================================================
+' LAYERED ARCHITECTURE — BookingService checkout sequence
+' ============================================================
+BookingController --> BookingService      : delegates to
+BookingService --> AttendeeRepository    : 1. validate attendee
+BookingService --> EventRepository       : 2. validate event\n3. check capacity
+BookingService --> PaymentGateway        : 4. charge()
+BookingService --> TicketRepository      : 5. save ticket (via Event cascade)
+
+EventController        --> EventService
+EventCatalogController --> EventCatalogService
+AttendeeController     --> AttendeeService
+OrganizerController    --> OrganizerService
+
+EventService        --> EventRepository
+EventService        --> OrganizerRepository
+EventService        --> EventCatalogRepository
+EventCatalogService --> EventCatalogRepository
+AttendeeService     --> AttendeeRepository
+OrganizerService    --> OrganizerRepository
+
+' ============================================================
+' NOTES — OOP principles callouts
+' ============================================================
+note top of User
+  <b>INHERITANCE ROOT</b>
+  Abstract base class.
+  Attendee and Organizer
+  inherit all User fields.
+end note
+
+note bottom of Event
+  <b>COMPOSITION WHOLE</b>
+  cascade=ALL + orphanRemoval=true
+  ensures Ticket is destroyed
+  when Event is deleted.
+end note
+
+note bottom of EventCatalog
+  <b>AGGREGATION WHOLE</b>
+  No CascadeType.REMOVE.
+  @PreRemove sets catalog_id=NULL.
+  Events survive catalog deletion.
+end note
+
+note right of BookingService
+  <b>CHECKOUT SEQUENCE</b>
+  1. Validate Attendee
+  2. Validate Event
+  3. Check capacity (DB query)
+  4. PaymentGateway.charge()
+  5. Event.addTicket() → persist
+  6. Return BookingConfirmation
+end note
+
+note right of PaymentGateway
+  <b>DEPENDENCY INVERSION</b>
+  BookingService depends on
+  this interface, not on
+  MockPaymentGateway directly.
+  Swap implementations freely.
+end note
+
+@enduml
